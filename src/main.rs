@@ -8,21 +8,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         .delimiter(b';')        // Separator jako bajt (u8)
         .from_path("bases/quiz.csv")?;
 
-    //let naglowki = rdr.headers()?.clone();
-    //println!("Nagłówki: {:?}", naglowki);
-
-    // for wynik in rdr.records() {
-    //     let rekord = wynik?;
-    //     // Bezpieczny dostęp po indeksie (zwraca Option<&str>)
-    //     let pytanie = rekord.get(0).unwrap_or("");
-    //     let odpowiedzi = [rekord.get(1).unwrap_or(""),
-    //     rekord.get(2).unwrap_or(""),
-    //     rekord.get(3).unwrap_or(""),
-    //     rekord.get(4).unwrap_or(""),
-    //     rekord.get(5).unwrap_or(""),
-    //     rekord.get(6).unwrap_or(""),];
-    //     println!("{} | {:?}", pytanie, odpowiedzi);
-    // }
     println!("Podaj ilość pytań: ");
     let mut input = String::new();
     io::stdin().read_line(&mut input)?;
@@ -47,6 +32,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     .sample(&mut rng, ile)
     .cloned()
     .collect::<Vec<_>>();
+
+    let mut ile_niepoprawnych: usize = 0;
+    let mut niepoprawne: Vec <_> = Vec::new();
 
     //println!("{:?}", wybrane_pytania);
     for (pytanie, odpowiedzi, poprawna) in wybrane_pytania {
@@ -83,11 +71,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else {
                     print!("\x1B[2J");
                     println!("Niepoprawna odpowiedź. Poprawna odpowiedź to: {}", odpowiedzi[poprawna.parse::<usize>().unwrap_or(0) - 1]);
+                    ile_niepoprawnych = ile_niepoprawnych + 1;
+                    niepoprawne.push((pytanie, odpowiedzi, poprawna));
                 }
             },
             _ => println!("Niepoprawny wybór. Wybierz a, b, c, d, e lub f."),
         }
     }
-
+    println!("Twój wynik wynosi {}/{}. Odpowiedział*ś poprawnie na {}% pytań.",
+     ile - ile_niepoprawnych,
+     ile,
+     f64::from(u32::try_from(ile - ile_niepoprawnych).expect("Conversion failed")) / f64::from(u32::try_from(ile).expect("Conversion failed")) * 100.0);
     Ok(())
 }
