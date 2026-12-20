@@ -23,7 +23,7 @@ enum Ekran {
 }
 
 struct PogromcaBaz {
-    baza: Vec<Pytanie>,
+    wybrana_baza: Vec<Pytanie>,
     blad: Option<String>,
     ekran: Ekran,
     ile: usize,
@@ -68,13 +68,16 @@ fn wczytaj_pytania(sciezka: &str) -> Result<Vec<Pytanie>, Box<dyn Error>> {
 
 impl PogromcaBaz {
     fn new() -> Self {
-        let (baza, blad) = match wczytaj_pytania(SCIEZKA_TEMP) {
-            Ok(baza) => (baza, None),
-            Err(e) => (Vec::new(), Some(format!("Nie można wczytać {SCIEZKA_TEMP}: {e}"))),
+        let (wybrana_baza, blad) = match wczytaj_pytania(SCIEZKA_TEMP) {
+            Ok(wybrana_baza) => (wybrana_baza, None),
+            Err(e) => (
+                Vec::new(),
+                Some(format!("Nie można wczytać {SCIEZKA_TEMP}: {e}")),
+            ),
         };
         Self {
-            ile: baza.len().min(10),
-            baza,
+            ile: wybrana_baza.len().min(10),
+            wybrana_baza,
             blad,
             ekran: Ekran::Start,
             wybrane: Vec::new(),
@@ -86,7 +89,7 @@ impl PogromcaBaz {
 
     fn rozpocznij(&mut self) {
         let mut rng = rand::rng();
-        self.wybrane = self.baza.sample(&mut rng, self.ile).cloned().collect();
+        self.wybrane = self.wybrana_baza.sample(&mut rng, self.ile).cloned().collect();
         self.wybrane.shuffle(&mut rng); // sample nie gwarantuje losowej kolejności
         self.numer = 0;
         self.wybor = None;
@@ -95,24 +98,37 @@ impl PogromcaBaz {
     }
 
     fn ekran_menu(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Lista wszystkich baz");
-        for entry in fs::read_dir(SCIEZKA).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if path.is_file() && path.extension().map(|s| s == "csv").unwrap_or(false) {
-                let mut nazwa = String::from(path.file_name().unwrap().to_str().unwrap_or("plik.csv"));
-                nazwa.truncate(nazwa.len() - 4);
-                ui.label(format!("{}", nazwa));
-            }
-        }
+        ui.horizontal(|ui|{
+
+            ui.heading("pogromca_baz");
+            ui.label("v0.1");
+            ui.add_space(12.0);
+            ui.button("Polski");
+            ui.button("English"); //button that does nothing!
+        });
+
+        egui::CollapsingHeader::new("Bazy pytań")
+            .default_open(false)
+            .show(ui, |ui| {
+                for entry in fs::read_dir(SCIEZKA).unwrap() {
+                    let entry = entry.unwrap();
+                    let path = entry.path();
+                    if path.is_file() && path.extension().map(|s| s == "csv").unwrap_or(false) {
+                        let mut nazwa =
+                            String::from(path.file_name().unwrap().to_str().unwrap_or("plik.csv"));
+                        nazwa.truncate(nazwa.len() - 4);
+                        ui.link(format!("{}", nazwa));
+                    }
+                }
+            });
     }
 
     fn ekran_start(&mut self, ui: &mut egui::Ui) {
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.label("Podaj ilość pytań:");
-            ui.add(egui::DragValue::new(&mut self.ile).range(1..=self.baza.len()));
-            ui.label(format!("(w bazie: {})", self.baza.len()));
+            ui.add(egui::DragValue::new(&mut self.ile).range(1..=self.wybrana_baza.len()));
+            ui.label(format!("(w bazie: {})", self.wybrana_baza.len()));
         });
         ui.add_space(12.0);
         if ui.button("Rozpocznij").clicked() {
@@ -126,7 +142,11 @@ impl PogromcaBaz {
     fn ekran_quiz(&mut self, ui: &mut egui::Ui) {
         let pytanie = &self.wybrane[self.numer];
 
-        ui.label(format!("Pytanie {} z {}", self.numer + 1, self.wybrane.len()));
+        ui.label(format!(
+            "Pytanie {} z {}",
+            self.numer + 1,
+            self.wybrane.len()
+        ));
         ui.add_space(8.0);
         ui.heading(&pytanie.tresc);
         ui.add_space(12.0);
@@ -155,7 +175,14 @@ impl PogromcaBaz {
         }
 
         // Klawisze a-f działają tak jak kliknięcie
-        let klawisze = [egui::Key::A, egui::Key::B, egui::Key::C, egui::Key::D, egui::Key::E, egui::Key::F];
+        let klawisze = [
+            egui::Key::A,
+            egui::Key::B,
+            egui::Key::C,
+            egui::Key::D,
+            egui::Key::E,
+            egui::Key::F,
+        ];
         for (i, klawisz) in klawisze.into_iter().enumerate() {
             if ui.input(|we| we.key_pressed(klawisz)) && !pytanie.odpowiedzi[i].is_empty() {
                 klikniete = Some(i);
@@ -220,8 +247,17 @@ impl PogromcaBaz {
             for (p, wybor) in &self.niepoprawne {
                 ui.add_space(8.0);
                 ui.strong(&p.tresc);
-                ui.label(egui::RichText::new(format!("Twoja odpowiedź: {}", p.odpowiedzi[*wybor])).color(egui::Color32::from_rgb(150, 45, 45)));
-                ui.label(egui::RichText::new(format!("Poprawna odpowiedź: {}", p.odpowiedzi[p.poprawna])).color(egui::Color32::from_rgb(40, 120, 60)));
+                ui.label(
+                    egui::RichText::new(format!("Twoja odpowiedź: {}", p.odpowiedzi[*wybor]))
+                        .color(egui::Color32::from_rgb(150, 45, 45)),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Poprawna odpowiedź: {}",
+                        p.odpowiedzi[p.poprawna]
+                    ))
+                    .color(egui::Color32::from_rgb(40, 120, 60)),
+                );
             }
         }
     }
