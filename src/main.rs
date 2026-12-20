@@ -1,86 +1,264 @@
 use std::error::Error;
-use std::io;
-use rand::seq::IndexedRandom;
+use std::fs;
 
-fn main() -> Result<(), Box<dyn Error>> {
-    let mut rng = rand::rng();
+use eframe::egui;
+use rand::seq::{IndexedRandom, SliceRandom};
+
+const SCIEZKA_TEMP: &str = "bases/quiz.csv";
+const SCIEZKA: &str = "bases";
+const LITERY: [char; 6] = ['a', 'b', 'c', 'd', 'e', 'f'];
+
+#[derive(Clone)]
+struct Pytanie {
+    tresc: String,
+    odpowiedzi: [String; 6],
+    poprawna: usize, // indeks 0..6
+}
+
+enum Ekran {
+    Menu,
+    Start,
+    Quiz,
+    Wynik,
+}
+
+struct PogromcaBaz {
+    baza: Vec<Pytanie>,
+    blad: Option<String>,
+    ekran: Ekran,
+    ile: usize,
+    wybrane: Vec<Pytanie>,
+    numer: usize,
+    wybor: Option<usize>, // Some = na bieżące pytanie już odpowiedziano
+    niepoprawne: Vec<(Pytanie, usize)>, // pytanie i udzielona odpowiedź
+}
+
+fn wczytaj_pytania(sciezka: &str) -> Result<Vec<Pytanie>, Box<dyn Error>> {
     let mut rdr = csv::ReaderBuilder::new()
-        .delimiter(b';')        // Separator jako bajt (u8)
-        .from_path("bases/quiz.csv")?;
+        .delimiter(b';') // Separator jako bajt (u8)
+        .from_path(sciezka)?;
 
-    println!("Podaj ilość pytań: ");
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-
-    let ile = input.trim().parse::<usize>()?;
-
-    let mut wszystkie_pytania: Vec<_> = Vec::new();
-    for wynik in rdr.records(){
+    let mut pytania = Vec::new();
+    for (nr, wynik) in rdr.records().enumerate() {
         let p = wynik?;
-        let pytanie = p.get(0).unwrap_or("");
-        let odpowiedzi = [p.get(1).unwrap_or(""),
-        p.get(2).unwrap_or(""),
-        p.get(3).unwrap_or(""),
-        p.get(4).unwrap_or(""),
-        p.get(5).unwrap_or(""),
-        p.get(6).unwrap_or(""),];
-        let poprawna = p.get(7).unwrap_or("");
-        wszystkie_pytania.push((pytanie.to_string(), odpowiedzi.map(|s| s.to_string()), poprawna.to_string()));
+        let pole = |i| p.get(i).unwrap_or("").to_string();
+        let odpowiedzi: [String; 6] = std::array::from_fn(|i| pole(i + 1));
+
+        // W pliku odpowiedzi są numerowane od 1 do 6
+        let poprawna = pole(7)
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&i| i < 6 && !odpowiedzi[i].is_empty())
+            .ok_or_else(|| format!("Rekord {}: błędny numer poprawnej odpowiedzi", nr + 1))?;
+
+        pytania.push(Pytanie {
+            tresc: pole(0),
+            odpowiedzi,
+            poprawna,
+        });
     }
 
-    let wybrane_pytania = wszystkie_pytania
-    .sample(&mut rng, ile)
-    .cloned()
-    .collect::<Vec<_>>();
+    if pytania.is_empty() {
+        return Err("Plik nie zawiera żadnych pytań".into());
+    }
+    Ok(pytania)
+}
 
-    let mut ile_niepoprawnych: usize = 0;
-    let mut niepoprawne: Vec <_> = Vec::new();
+impl PogromcaBaz {
+    fn new() -> Self {
+        let (baza, blad) = match wczytaj_pytania(SCIEZKA_TEMP) {
+            Ok(baza) => (baza, None),
+            Err(e) => (Vec::new(), Some(format!("Nie można wczytać {SCIEZKA_TEMP}: {e}"))),
+        };
+        Self {
+            ile: baza.len().min(10),
+            baza,
+            blad,
+            ekran: Ekran::Start,
+            wybrane: Vec::new(),
+            numer: 0,
+            wybor: None,
+            niepoprawne: Vec::new(),
+        }
+    }
 
-    //println!("{:?}", wybrane_pytania);
-    for (pytanie, odpowiedzi, poprawna) in wybrane_pytania {
-        println!("Pytanie: {}", pytanie);
-        for (i, odp) in odpowiedzi.iter().enumerate() {
-            match i {
-                0 => println!("a. {}", odp),
-                1 => println!("b. {}", odp),
-                2 => println!("c. {}", odp),
-                3 => println!("d. {}", odp),
-                4 => println!("e. {}", odp),
-                5 => println!("f. {}", odp),
-                _ => (),
+    fn rozpocznij(&mut self) {
+        let mut rng = rand::rng();
+        self.wybrane = self.baza.sample(&mut rng, self.ile).cloned().collect();
+        self.wybrane.shuffle(&mut rng); // sample nie gwarantuje losowej kolejności
+        self.numer = 0;
+        self.wybor = None;
+        self.niepoprawne.clear();
+        self.ekran = Ekran::Quiz;
+    }
+
+    fn ekran_menu(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Lista wszystkich baz");
+        for entry in fs::read_dir(SCIEZKA).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_file() && path.extension().map(|s| s == "csv").unwrap_or(false) {
+                let mut nazwa = String::from(path.file_name().unwrap().to_str().unwrap_or("plik.csv"));
+                nazwa.truncate(nazwa.len() - 4);
+                ui.label(format!("{}", nazwa));
             }
         }
-        println!("Podaj poprawną odpowiedź: ");
-        let mut input = String::new();
-        io::stdin().read_line(&mut input)?;
-        input = input.trim().to_string();
-        match input.as_str() {
-            "a" | "b" | "c" | "d" | "e" | "f" => {
-                let index = match input.as_str() {
-                    "a" => "1",
-                    "b" => "2",
-                    "c" => "3",
-                    "d" => "4",
-                    "e" => "5",
-                    "f" => "6",
-                    _ => unreachable!(),
-                };
-                if index == poprawna {
-                    print!("\x1B[2J");
-                    println!("Poprawna odpowiedź!");
-                } else {
-                    print!("\x1B[2J");
-                    println!("Niepoprawna odpowiedź. Poprawna odpowiedź to: {}", odpowiedzi[poprawna.parse::<usize>().unwrap_or(0) - 1]);
-                    ile_niepoprawnych = ile_niepoprawnych + 1;
-                    niepoprawne.push((pytanie, odpowiedzi, poprawna));
-                }
-            },
-            _ => println!("Niepoprawny wybór. Wybierz a, b, c, d, e lub f."),
+    }
+
+    fn ekran_start(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.label("Podaj ilość pytań:");
+            ui.add(egui::DragValue::new(&mut self.ile).range(1..=self.baza.len()));
+            ui.label(format!("(w bazie: {})", self.baza.len()));
+        });
+        ui.add_space(12.0);
+        if ui.button("Rozpocznij").clicked() {
+            self.rozpocznij();
+        }
+        if ui.button("test").clicked() {
+            self.ekran = Ekran::Menu;
         }
     }
-    println!("Twój wynik wynosi {}/{}. Odpowiedział*ś poprawnie na {}% pytań.",
-     ile - ile_niepoprawnych,
-     ile,
-     f64::from(u32::try_from(ile - ile_niepoprawnych).expect("Conversion failed")) / f64::from(u32::try_from(ile).expect("Conversion failed")) * 100.0);
-    Ok(())
+
+    fn ekran_quiz(&mut self, ui: &mut egui::Ui) {
+        let pytanie = &self.wybrane[self.numer];
+
+        ui.label(format!("Pytanie {} z {}", self.numer + 1, self.wybrane.len()));
+        ui.add_space(8.0);
+        ui.heading(&pytanie.tresc);
+        ui.add_space(12.0);
+
+        let mut klikniete = None;
+        for (i, odp) in pytanie.odpowiedzi.iter().enumerate() {
+            if odp.is_empty() {
+                continue;
+            }
+            let mut przycisk = egui::Button::new(format!("{}. {}", LITERY[i], odp))
+                .wrap()
+                .min_size(egui::vec2(ui.available_width(), 32.0));
+
+            // Po udzieleniu odpowiedzi podświetl poprawną i błędnie wybraną
+            if let Some(wybor) = self.wybor {
+                if i == pytanie.poprawna {
+                    przycisk = przycisk.fill(egui::Color32::from_rgb(40, 120, 60));
+                } else if i == wybor {
+                    przycisk = przycisk.fill(egui::Color32::from_rgb(150, 45, 45));
+                }
+            }
+
+            if ui.add(przycisk).clicked() {
+                klikniete = Some(i);
+            }
+        }
+
+        // Klawisze a-f działają tak jak kliknięcie
+        let klawisze = [egui::Key::A, egui::Key::B, egui::Key::C, egui::Key::D, egui::Key::E, egui::Key::F];
+        for (i, klawisz) in klawisze.into_iter().enumerate() {
+            if ui.input(|we| we.key_pressed(klawisz)) && !pytanie.odpowiedzi[i].is_empty() {
+                klikniete = Some(i);
+            }
+        }
+
+        ui.add_space(12.0);
+        match self.wybor {
+            None => {
+                if let Some(i) = klikniete {
+                    self.wybor = Some(i);
+                    if i != pytanie.poprawna {
+                        self.niepoprawne.push((pytanie.clone(), i));
+                    }
+                    ui.ctx().request_repaint();
+                }
+            }
+            Some(wybor) => {
+                if wybor == pytanie.poprawna {
+                    ui.label("Poprawna odpowiedź!");
+                } else {
+                    ui.label(format!(
+                        "Niepoprawna odpowiedź. Poprawna odpowiedź to: {}",
+                        pytanie.odpowiedzi[pytanie.poprawna]
+                    ));
+                }
+                ui.add_space(8.0);
+
+                let ostatnie = self.numer + 1 == self.wybrane.len();
+                let napis = if ostatnie { "Zobacz wynik" } else { "Dalej" };
+                if ui.button(napis).clicked() {
+                    if ostatnie {
+                        self.ekran = Ekran::Wynik;
+                    } else {
+                        self.numer += 1;
+                        self.wybor = None;
+                    }
+                }
+            }
+        }
+    }
+
+    fn ekran_wynik(&mut self, ui: &mut egui::Ui) {
+        let ile = self.wybrane.len();
+        let dobre = ile - self.niepoprawne.len();
+
+        ui.heading("Koniec");
+        ui.add_space(8.0);
+        ui.label(format!(
+            "Twój wynik wynosi {dobre}/{ile}. Odpowiedział*ś poprawnie na {:.1}% pytań.",
+            dobre as f64 / ile as f64 * 100.0
+        ));
+        ui.add_space(12.0);
+        if ui.button("Wróc do menu głównego").clicked() {
+            self.ekran = Ekran::Start;
+        }
+
+        if !self.niepoprawne.is_empty() {
+            ui.add_space(12.0);
+            ui.separator();
+            ui.heading("Błędne odpowiedzi");
+            for (p, wybor) in &self.niepoprawne {
+                ui.add_space(8.0);
+                ui.strong(&p.tresc);
+                ui.label(egui::RichText::new(format!("Twoja odpowiedź: {}", p.odpowiedzi[*wybor])).color(egui::Color32::from_rgb(150, 45, 45)));
+                ui.label(egui::RichText::new(format!("Poprawna odpowiedź: {}", p.odpowiedzi[p.poprawna])).color(egui::Color32::from_rgb(40, 120, 60)));
+            }
+        }
+    }
+}
+
+impl eframe::App for PogromcaBaz {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    if let Some(blad) = &self.blad {
+                        ui.colored_label(ui.visuals().error_fg_color, blad);
+                        return;
+                    }
+                    match self.ekran {
+                        Ekran::Start => self.ekran_start(ui),
+                        Ekran::Menu => self.ekran_menu(ui),
+                        Ekran::Quiz => self.ekran_quiz(ui),
+                        Ekran::Wynik => self.ekran_wynik(ui),
+                    }
+                });
+        });
+    }
+}
+
+fn main() -> eframe::Result {
+    let opcje = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([600.0, 480.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "pogromca_baz",
+        opcje,
+        Box::new(|cc| {
+            cc.egui_ctx.set_zoom_factor(1.25); // większy tekst
+            Ok(Box::new(PogromcaBaz::new()))
+        }),
+    )
 }
